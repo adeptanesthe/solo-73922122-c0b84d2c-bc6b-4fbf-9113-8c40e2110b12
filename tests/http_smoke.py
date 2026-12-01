@@ -9,7 +9,7 @@ import json
 import os
 import urllib.request
 
-BASE = os.environ.get("SMOKE_BASE", "http://127.0.0.1:8001")
+BASE = os.environ.get("SMOKE_BASE", "http://127.0.0.1:8000")
 
 
 def http(method, path, body=None):

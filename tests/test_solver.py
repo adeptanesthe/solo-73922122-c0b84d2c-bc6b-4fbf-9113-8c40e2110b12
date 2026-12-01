@@ -89,6 +89,26 @@ def test_six_slots_limit():
     print("PASS test_six_slots_limit")
 
 
+def test_big_token_ids_beyond_js_safe_range():
+    # 编号超过 2^53-1：求解器只用 Python 整数，必须逐位保留、相邻不混淆
+    base = 9007199254740992  # 2^53
+    candidates = [
+        (base + 0, "EARTH", 11),
+        (base + 1, "FIRE", 12),
+        (base + 2, "FIRE", 13),
+        (base + 3, "WATER", 14),
+        (base + 4, "WIND", 9),
+    ]
+    score, ids, details = solve(
+        ("EARTH", "FIRE", "FIRE", "WATER"), candidates)
+    assert score == 50, score
+    assert ids == [base, base + 1, base + 2, base + 3], ids
+    assert len(set(ids)) == 4
+    assert ids[1] == 9007199254740993 and ids[0] != ids[1]
+    assert [d["token_id"] for d in details] == ids
+    print("PASS test_big_token_ids_beyond_js_safe_range")
+
+
 if __name__ == "__main__":
     test_basic_minimum_and_slot_mapping()
     test_no_solution_when_series_missing()
@@ -96,4 +116,5 @@ if __name__ == "__main__":
     test_tie_break_prefers_smaller_id()
     test_candidate_cap_20()
     test_six_slots_limit()
+    test_big_token_ids_beyond_js_safe_range()
     print("ALL SOLVER TESTS PASSED")

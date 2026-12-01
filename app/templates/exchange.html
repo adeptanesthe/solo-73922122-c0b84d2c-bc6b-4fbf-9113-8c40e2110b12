@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>旧 NFT 离线兑换 · 合成页</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/json-bigint.js"></script>
 </head>
 <body>
 <header>
@@ -57,7 +58,13 @@ async function api(path, options = {}) {
     headers: { "Content-Type": "application/json" },
     ...options,
   });
-  const data = await res.json().catch(() => ({}));
+  // 不用 res.json()：大编号会被 JS Number 吞精度。先取原文，
+  // 由 NFTJson.parse 把超安全整数范围的编号原样保留为字符串。
+  const text = await res.text();
+  let data = {};
+  if (text) {
+    try { data = NFTJson.parse(text); } catch (e) { data = {}; }
+  }
   return { ok: res.ok, status: res.status, data };
 }
 
@@ -91,7 +98,7 @@ async function refreshHoldings() {
     `<p class="muted">当前持有旧件 ${tokens.length} 枚（取样只取编号最小的 20 枚）：</p>` +
     "<table><thead><tr><th>编号</th><th>系列</th><th>保留分</th></tr></thead><tbody>" +
     tokens.map((t) =>
-      `<tr><td class="mono">${t.token_id}</td><td>${esc(t.series)}</td><td>${t.retain_score}</td></tr>`
+      `<tr><td class="mono">${esc(NFTJson.idText(t.token_id))}</td><td>${esc(t.series)}</td><td>${t.retain_score}</td></tr>`
     ).join("") + "</tbody></table>";
 }
 
@@ -112,7 +119,7 @@ function renderTrial(data) {
     ` · 总保留分 <b>${data.total_retain_score}</b>` +
     "<table><thead><tr><th>槽位</th><th>销毁编号</th><th>系列</th><th>保留分</th></tr></thead><tbody>" +
     data.burn_candidates.map((c) =>
-      `<tr><td>${c.slot}</td><td class="mono">${c.token_id}</td><td>${esc(c.series)}</td><td>${c.retain_score}</td></tr>`
+      `<tr><td>${c.slot}</td><td class="mono">${esc(NFTJson.idText(c.token_id))}</td><td>${esc(c.series)}</td><td>${c.retain_score}</td></tr>`
     ).join("") + "</tbody></table>" +
     `<p class="muted">${esc(data.note)}</p>`;
 }
@@ -145,7 +152,9 @@ $("btn-confirm").addEventListener("click", async () => {
       $("confirm-result").innerHTML =
         `<span class="badge bad">${esc(data.error || "ERROR")}</span> ` +
         `<span class="err">${esc(data.message || "")}</span>` +
-        (data.stale_token_ids ? ` <div class="mono">作废清单: ${esc(JSON.stringify(data.stale_token_ids))}</div>` : "");
+        (data.stale_token_ids
+          ? ` <div class="mono">作废清单: [${esc(NFTJson.joinIds(data.stale_token_ids))}]</div>`
+          : "");
       $("trial-result").querySelector(".badge")?.replaceWith(
         Object.assign(document.createElement("span"), {
           className: "badge bad", textContent: "已作废",
@@ -155,11 +164,11 @@ $("btn-confirm").addEventListener("click", async () => {
     }
     $("confirm-result").innerHTML =
       `<span class="badge good">${data.replayed ? "已办单·原结果" : "入账成功"}</span>` +
-      ` 升级版新编号 <b class="mono ok">#${data.new_token_id}</b>` +
+      ` 升级版新编号 <b class="mono ok">#${NFTJson.idText(data.new_token_id)}</b>` +
       `（系列 ${esc(data.new_series)}），销毁旧件 ` +
-      `<span class="mono">${esc(JSON.stringify(data.burned_token_ids))}</span>` +
+      `<span class="mono">[${esc(NFTJson.joinIds(data.burned_token_ids))}]</span>` +
       `，总保留分 ${data.total_retain_score}。` +
-      (data.replayed ? '<p class="muted">重送已办单，直接返回原结果，未再次销毁/铸造。</p>' : "");
+      (data.replayed ? '<p class="muted">重送已办单，直接返回原结果，未再次销毁/铸造；新编号为账本原铸造编号。</p>' : "");
     await refreshHoldings();
   } finally {
     $("btn-confirm").disabled = false;

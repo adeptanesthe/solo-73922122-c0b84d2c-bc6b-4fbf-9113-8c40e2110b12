@@ -1,4 +1,5 @@
 services:
+  # 经典合成账本：A 址 10 枚、B 址 5 枚小编号旧件（见 README 业务对照）
   nft-exchange:
     build: .
     image: nft-offline-exchange:latest
@@ -15,5 +16,26 @@ services:
       timeout: 5s
       retries: 5
 
+  # 相邻大编号演示账本：额外播种 SYNTH-ADDR-BIG，
+  # 含 9007199254740992..9007199254740996 连续相邻编号，
+  # 用于核对大编号在持仓/清单/转让/作废/铸造回执中的精确一致性。
+  nft-exchange-bigid:
+    build: .
+    image: nft-offline-exchange:latest
+    container_name: nft-offline-exchange-bigid
+    ports:
+      - "8001:8000"
+    environment:
+      NFT_DB_PATH: /data/nft_ledger_bigid.db
+      NFT_SEED_BIG_IDS: "1"
+    volumes:
+      - nft-ledger-bigid:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/config').status==200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
 volumes:
   nft-ledger:
+  nft-ledger-bigid:

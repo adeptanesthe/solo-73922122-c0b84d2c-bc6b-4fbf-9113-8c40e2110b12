@@ -9,7 +9,13 @@ import json
 import os
 import sqlite3
 
-from .recipe import SEED_HOLDINGS, UPGRADED_KIND
+from .recipe import (
+    BIG_ID_ADDRESS,
+    BIG_ID_HOLDINGS,
+    SEED_HOLDINGS,
+    UPGRADED_KIND,
+    big_id_seed_enabled,
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tokens (
@@ -75,8 +81,14 @@ def init_db(db_path=None):
             conn.execute("ALTER TABLE tokens ADD COLUMN version INTEGER NOT NULL DEFAULT 0")
         count = conn.execute("SELECT COUNT(*) FROM tokens").fetchone()[0]
         if count == 0:
+            # 固定种子：经典 A/B 账本；开启 NFT_SEED_BIG_IDS 时再追加
+            # 相邻大编号演示地址。只在全新空账本上播种，已有 SQLite 账本
+            # 原样继续使用，不会被追加或覆盖。
+            seed_holdings = dict(SEED_HOLDINGS)
+            if big_id_seed_enabled():
+                seed_holdings[BIG_ID_ADDRESS] = BIG_ID_HOLDINGS
             with conn:
-                for address, holdings in SEED_HOLDINGS.items():
+                for address, holdings in seed_holdings.items():
                     for token_id, series, score in holdings:
                         conn.execute(
                             "INSERT INTO tokens(token_id, kind, series, retain_score, owner)"

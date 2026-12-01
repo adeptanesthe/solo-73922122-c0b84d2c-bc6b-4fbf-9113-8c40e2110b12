@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>旧 NFT 离线兑换 · 转让页</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/json-bigint.js"></script>
 </head>
 <body>
 <header>
@@ -21,11 +22,7 @@
     <div class="row">
       <div>
         <label for="address">地址</label>
-        <select id="address">
-          <option value="SYNTH-ADDR-A">SYNTH-ADDR-A</option>
-          <option value="SYNTH-ADDR-B">SYNTH-ADDR-B</option>
-          <option value="EXTERNAL-1">EXTERNAL-1（外部地址）</option>
-        </select>
+        <select id="address"></select>
       </div>
       <div style="flex:0 0 auto; align-self:flex-end;">
         <button id="btn-refresh" class="secondary">刷新</button>
@@ -38,8 +35,9 @@
     <h2>2. 转让旧件</h2>
     <div class="row">
       <div>
-        <label for="token-id">旧件唯一编号</label>
-        <input id="token-id" type="number" placeholder="例如 3">
+        <label for="token-id">旧件唯一编号（按账本原文填写，支持超过 2^53 的大编号）</label>
+        <input id="token-id" type="text" inputmode="numeric" pattern="[0-9]*"
+               autocomplete="off" placeholder="例如 9007199254740993">
       </div>
       <div>
         <label for="to-address">转入地址</label>
@@ -50,7 +48,8 @@
       </div>
     </div>
     <p class="muted">提示：清单内旧件一旦转出（哪怕再转回），兑换页的待办单即作废，需要重新试算；
-      清单外旧件转手不影响待办单。</p>
+      清单外旧件转手不影响待办单。编号始终以 SQLite 账本为准：相邻大编号
+      9007199254740992 / 9007199254740993 不会再被显示或提交成同一个号。</p>
     <div id="transfer-result" class="result"></div>
   </section>
 </main>
@@ -63,13 +62,29 @@ async function api(path, options = {}) {
     headers: { "Content-Type": "application/json" },
     ...options,
   });
-  return { ok: res.ok, data: await res.json().catch(() => ({})) };
+  const text = await res.text();
+  let data = {};
+  if (text) {
+    try { data = NFTJson.parse(text); } catch (e) { data = {}; }
+  }
+  return { ok: res.ok, status: res.status, data };
 }
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
   ));
+}
+
+async function loadAddresses() {
+  const { data } = await api("/api/config");
+  const addrs = data.synth_addresses || ["SYNTH-ADDR-A", "SYNTH-ADDR-B"];
+  const options = addrs.slice();
+  if (!options.includes("EXTERNAL-1")) options.push("EXTERNAL-1");
+  $("address").innerHTML = options
+    .map((a) => `<option value="${esc(a)}">${esc(a)}${a === "EXTERNAL-1" ? "（外部地址）" : ""}</option>`)
+    .join("");
+  await refresh();
 }
 
 async function refresh() {
@@ -79,7 +94,7 @@ async function refresh() {
   $("holdings").innerHTML = tokens.length
     ? "<table><thead><tr><th>编号</th><th>系列</th><th>保留分</th><th>持有人</th></tr></thead><tbody>" +
       tokens.map((t) =>
-        `<tr><td class="mono">${t.token_id}</td><td>${esc(t.series)}</td><td>${t.retain_score}</td><td>${esc(t.owner)}</td></tr>`
+        `<tr><td class="mono">${esc(NFTJson.idText(t.token_id))}</td><td>${esc(t.series)}</td><td>${t.retain_score}</td><td>${esc(t.owner)}</td></tr>`
       ).join("") + "</tbody></table>"
     : '<p class="muted">该地址没有未销毁旧件。</p>';
 }
@@ -88,28 +103,39 @@ $("btn-refresh").addEventListener("click", refresh);
 $("address").addEventListener("change", refresh);
 
 $("btn-transfer").addEventListener("click", async () => {
-  const token_id = Number($("token-id").value);
+  const check = NFTJson.encodeTokenId($("token-id").value);
   const to_address = $("to-address").value.trim();
-  if (!Number.isInteger(token_id) || !to_address) {
-    $("transfer-result").innerHTML = '<span class="err">请填写整数编号和转入地址。</span>';
+  if (!check.ok) {
+    $("transfer-result").innerHTML = '<span class="err">' + esc(check.message) + "</span>";
     return;
   }
-  const { ok, data } = await api("/api/transfer", {
-    method: "POST",
-    body: JSON.stringify({ token_id, to_address }),
-  });
-  if (ok) {
-    $("transfer-result").innerHTML =
-      `<span class="badge good">已转让</span> 编号 <span class="mono">#${data.token.token_id}</span>` +
-      ` 现持有人 <span class="mono">${esc(data.token.owner)}</span>`;
-  } else {
-    $("transfer-result").innerHTML =
-      `<span class="badge bad">${esc(data.error || "ERROR")}</span> <span class="err">${esc(data.message || "")}</span>`;
+  if (!to_address) {
+    $("transfer-result").innerHTML = '<span class="err">请填写转入地址。</span>';
+    return;
   }
-  await refresh();
+  $("btn-transfer").disabled = true;
+  try {
+    // 编号以原文拼接为 JSON 数字（API 字段仍是数字、调用方式照旧），
+    // 全程不经过 Number，9007199254740993 不会被改成 9007199254740992。
+    const body = '{"token_id":' + check.literal +
+      ',"to_address":' + JSON.stringify(to_address) + "}";
+    const { ok, data } = await api("/api/transfer", { method: "POST", body });
+    if (ok) {
+      $("transfer-result").innerHTML =
+        `<span class="badge good">已转让</span> 编号 <span class="mono">#${esc(NFTJson.idText(data.token.token_id))}</span>` +
+        ` 现持有人 <span class="mono">${esc(data.token.owner)}</span>`;
+      $("token-id").value = "";
+    } else {
+      $("transfer-result").innerHTML =
+        `<span class="badge bad">${esc(data.error || "ERROR")}</span> <span class="err">${esc(data.message || "")}</span>`;
+    }
+    await refresh();
+  } finally {
+    $("btn-transfer").disabled = false;
+  }
 });
 
-refresh();
+loadAddresses();
 </script>
 </body>
 </html>

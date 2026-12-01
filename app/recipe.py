@@ -5,11 +5,22 @@
 旧件；同一系列可以符合多个槽（本配方里 FIRE 就出现了两次）。
 """
 
+import os
+
 # 两个内置合成地址（离线演示用的固定标识）
 SYNTH_ADDRESSES = (
     "SYNTH-ADDR-A",
     "SYNTH-ADDR-B",
 )
+
+# 大编号演示地址：仅在 NFT_SEED_BIG_IDS=1 且账本首次播种时写入。
+# 它与经典 A/B 账本互不干扰，用于演示超过 JS 安全整数范围的相邻编号。
+BIG_ID_ADDRESS = "SYNTH-ADDR-BIG"
+
+# 2^53 = 9007199254740992，是 JS Number.MAX_SAFE_INTEGER
+# （9007199254740991 = 2^53-1）之后的第一个整数；从这里开始的连续编号
+# 在未修复的网页里会被 IEEE-754 双精度合并成同一个数。
+BIG_ID_BASE = 9007199254740992
 
 # 升级版 NFT 的系列名
 UPGRADED_KIND = "UPGRADED"
@@ -54,6 +65,38 @@ SEED_HOLDINGS = {
         (15, "WIND",  7),
     ],
 }
+
+# 相邻大编号合成账本（NFT_SEED_BIG_IDS=1 时播种到 BIG_ID_ADDRESS）。
+# 编号 9007199254740992..996 连续相邻，其中 ...993 在旧版 JS 里会被
+# 显示/提交成 ...992，...995 会被舍入成 ...996——正好覆盖两类错号。
+# 前 4 枚恰好凑齐固定配方且保留分最低，试算清单就是这 4 个大编号；
+# 第 5 枚 WIND(...996) 在清单外，用来演示“清单外相邻旧件转手不影响原单”。
+BIG_ID_HOLDINGS = [
+    (BIG_ID_BASE + 0, "EARTH", 11),  # 9007199254740992（2^53，可精确表示但已非安全整数）
+    (BIG_ID_BASE + 1, "FIRE",  12),  # 9007199254740993（JS 中会被吞成 ...992）
+    (BIG_ID_BASE + 2, "FIRE",  13),  # 9007199254740994（可精确表示）
+    (BIG_ID_BASE + 3, "WATER", 14),  # 9007199254740995（JS 中会被舍入成 ...996）
+    (BIG_ID_BASE + 4, "WIND",   9),  # 9007199254740996（清单外的相邻旧件）
+]
+
+# 大编号演示地址的试算期望清单（前 4 枚）与总保留分
+BIG_ID_BURN_IDS = [BIG_ID_BASE + i for i in range(4)]
+BIG_ID_TOTAL_SCORE = sum(score for _, _, score in BIG_ID_HOLDINGS[:4])
+
+
+def big_id_seed_enabled():
+    """是否启用相邻大编号演示账本（环境变量 NFT_SEED_BIG_IDS）。"""
+    return os.environ.get("NFT_SEED_BIG_IDS", "").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+
+
+def synth_addresses():
+    """当前进程允许试算的内置地址；开启大编号演示时追加 BIG_ID_ADDRESS。"""
+    addresses = list(SYNTH_ADDRESSES)
+    if big_id_seed_enabled():
+        addresses.append(BIG_ID_ADDRESS)
+    return addresses
 
 
 def recipe_view():

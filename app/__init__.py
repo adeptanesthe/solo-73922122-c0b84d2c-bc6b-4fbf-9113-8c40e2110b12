@@ -23,11 +23,15 @@ from .db import get_conn, init_db, list_all_tokens, list_holdings
 from .recipe import (
     MAX_CANDIDATES,
     RECIPE_SLOTS,
-    SYNTH_ADDRESSES,
     UPGRADED_KIND,
     recipe_view,
+    synth_addresses,
 )
 from .solver import NoSolution, solve
+
+# SQLite INTEGER 为有符号 64 位；转让编号必须落在该范围内，
+# 超出时返回 400 而不是让 SQLite 抛 OverflowError 变成 500。
+SQLITE_INT64_MAX = 9223372036854775807
 
 
 def json_error(status, code, message, **extra):
@@ -66,7 +70,7 @@ def create_app(db_path=None):
     def api_config():
         return jsonify(
             {
-                "synth_addresses": list(SYNTH_ADDRESSES),
+                "synth_addresses": synth_addresses(),
                 "upgraded_kind": UPGRADED_KIND,
                 "max_slots": len(RECIPE_SLOTS),
                 "max_candidates": MAX_CANDIDATES,
@@ -95,8 +99,8 @@ def create_app(db_path=None):
     def api_trial():
         payload = request.get_json(silent=True) or {}
         address = (payload.get("address") or "").strip()
-        if address not in SYNTH_ADDRESSES:
-            return json_error(400, "BAD_ADDRESS", "只支持内置的两个合成地址")
+        if address not in synth_addresses():
+            return json_error(400, "BAD_ADDRESS", "只支持内置的两个合成地址（或开启大编号演示的 SYNTH-ADDR-BIG）")
 
         db = get_conn(db_path)
         try:
@@ -319,8 +323,16 @@ def create_app(db_path=None):
         payload = request.get_json(silent=True) or {}
         token_id = payload.get("token_id")
         to_address = (payload.get("to_address") or "").strip()
-        if token_id is None or not isinstance(token_id, int):
+        # token_id 在 API 中始终是 JSON 数字（调用方式不变）；Python int
+        # 可无损承载 SQLite 64 位编号，包括 9007199254740993 这类大编号。
+        if isinstance(token_id, bool) or not isinstance(token_id, int):
             return json_error(400, "BAD_TOKEN", "token_id 必须是整数")
+        if token_id < 0 or token_id > SQLITE_INT64_MAX:
+            return json_error(
+                400,
+                "TOKEN_ID_OUT_OF_RANGE",
+                "token_id 超出 SQLite 账本的 64 位整数范围",
+            )
         if not to_address:
             return json_error(400, "BAD_ADDRESS", "缺少 to_address")
 
